@@ -1,0 +1,12 @@
+# Java
+backend/target/
+*.class
+# The frontend build is copied here before packaging; never committed.
+backend/src/main/resources/static/
+# Node
+frontend/node_modules/
+frontend/dist/
+# Local secrets and data
+deploy/.env
+*.log
+hs_err_pid*.log

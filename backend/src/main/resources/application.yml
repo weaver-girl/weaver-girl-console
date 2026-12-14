@@ -1,0 +1,48 @@
+server:
+  port: ${CONSOLE_PORT:18130}
+
+spring:
+  application:
+    name: weaver-girl-console
+  datasource:
+    url: ${CONSOLE_DB_URL:jdbc:mysql://127.0.0.1:13311/weaver_console?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&allowPublicKeyRetrieval=true&useSSL=false&rewriteBatchedStatements=true}
+    username: ${CONSOLE_DB_USER:registry}
+    password: ${CONSOLE_DB_PASSWORD:registry-change-me}
+    hikari:
+      maximum-pool-size: 10
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQLDialect
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+  data:
+    redis:
+      host: ${CONSOLE_REDIS_HOST:127.0.0.1}
+      port: ${CONSOLE_REDIS_PORT:16381}
+      timeout: 2s
+      lettuce:
+        pool:
+          max-active: 8
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+console:
+  # Bearer token an agent's management API was started with (endpointAuthToken), when it has one.
+  # A blank value means the console connects to agents that require no token.
+  agent-token: ${CONSOLE_AGENT_TOKEN:}
+  # How long a fetched snapshot stays in MySQL before the next refresh overwrites it.
+  snapshot-retention-days: ${CONSOLE_SNAPSHOT_RETENTION_DAYS:7}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html

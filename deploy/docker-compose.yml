@@ -1,0 +1,51 @@
+# The console plus its MySQL and Redis. Copy .env.example to .env first and change every
+# password there: this file ships with none.
+services:
+  db:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: weaver_console
+      MYSQL_USER: ${CONSOLE_DB_USER:?set CONSOLE_DB_USER in .env}
+      MYSQL_PASSWORD: ${CONSOLE_DB_PASSWORD:?set CONSOLE_DB_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-p$$MYSQL_ROOT_PASSWORD"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  console:
+    build: ../backend
+    environment:
+      CONSOLE_DB_URL: jdbc:mysql://db:3306/weaver_console?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&allowPublicKeyRetrieval=true&useSSL=false
+      CONSOLE_DB_USER: ${CONSOLE_DB_USER:?set CONSOLE_DB_USER in .env}
+      CONSOLE_DB_PASSWORD: ${CONSOLE_DB_PASSWORD:?set CONSOLE_DB_PASSWORD in .env}
+      CONSOLE_REDIS_HOST: redis
+      CONSOLE_REDIS_PORT: 6379
+      CONSOLE_AGENT_TOKEN: ${CONSOLE_AGENT_TOKEN:-}
+    ports:
+      # Loopback by default: the console holds an agent token and is not opened beyond the host.
+      - "127.0.0.1:${CONSOLE_PORT:-18130}:18130"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  db-data:
+  redis-data:
