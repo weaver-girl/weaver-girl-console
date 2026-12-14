@@ -10,3 +10,4 @@ frontend/dist/
 deploy/.env
 *.log
 hs_err_pid*.log
+server-url.txt
