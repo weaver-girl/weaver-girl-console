@@ -73,6 +73,12 @@ public class AiService {
         continue;
       }
       Map<?, ?> record = (Map<?, ?>) element;
+      // An undecided entry is the ring's "the floor scored below its thresholds" note, not a
+      // judgement: it carries no verdict, confidence or engine, and storing it would only fill the
+      // governance page with empty rows.
+      if (Boolean.TRUE.equals(record.get("undecided"))) {
+        continue;
+      }
       long timestamp = asLong(record.get("timestamp"));
       String subjectId = asString(record.get("subjectId"));
       if (timestamp <= 0) {

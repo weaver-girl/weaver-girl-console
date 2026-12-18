@@ -36,6 +36,7 @@ services:
       CONSOLE_DB_PASSWORD: ${CONSOLE_DB_PASSWORD:?set CONSOLE_DB_PASSWORD in .env}
       CONSOLE_REDIS_HOST: redis
       CONSOLE_REDIS_PORT: 6379
+      CONSOLE_REDIS_PASSWORD: ${CONSOLE_REDIS_PASSWORD:-}
       CONSOLE_AGENT_TOKEN: ${CONSOLE_AGENT_TOKEN:-}
     ports:
       # Loopback by default: the console holds an agent token and is not opened beyond the host.

@@ -25,6 +25,8 @@ spring:
     redis:
       host: ${CONSOLE_REDIS_HOST:127.0.0.1}
       port: ${CONSOLE_REDIS_PORT:16381}
+      # A shared Redis deployment usually has a password; the default compose one does not.
+      password: ${CONSOLE_REDIS_PASSWORD:}
       timeout: 2s
       lettuce:
         pool:
