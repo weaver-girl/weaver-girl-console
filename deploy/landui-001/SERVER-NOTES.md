@@ -118,3 +118,11 @@ github.com/actions/runner/releases — this host reaches it at ~20KB/s and every
 short, so the archive never completes. Once the runner is installed (`/opt/wgc-runner`, label
 `landui-001`), the deploy job in `.github/workflows/release.yml` pulls the GHCR images and runs
 `deploy.sh`; GHCR itself then needs a pull token or public packages, see the previous note.
+
+## Sign-in debugging notes (2026-12-20)
+
+- nginx `weaver.access.log` records the callback by code+state but **not** the redirect the
+  backend actually answered; the backend log is the source of truth for refusals.
+- A sign-in that reaches `GithubIdentityService: @login -> member #N` means GitHub was fine;
+  if the SPA then lands on `/login` with 401s on `/api/auth/github/me`, the fault is the
+  session filter/principal, not OAuth.
