@@ -5,9 +5,9 @@ spring:
   application:
     name: weaver-girl-console
   datasource:
-    url: ${CONSOLE_DB_URL:jdbc:mysql://127.0.0.1:13311/weaver_console?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&allowPublicKeyRetrieval=true&useSSL=false&rewriteBatchedStatements=true}
-    username: ${CONSOLE_DB_USER:registry}
-    password: ${CONSOLE_DB_PASSWORD:registry-change-me}
+    url: ${CONSOLE_DB_URL:jdbc:postgresql://127.0.0.1:5432/weaver_console}
+    username: ${CONSOLE_DB_USER:console}
+    password: ${CONSOLE_DB_PASSWORD:console}
     hikari:
       maximum-pool-size: 10
   jpa:
@@ -16,7 +16,7 @@ spring:
       ddl-auto: validate
     properties:
       hibernate:
-        dialect: org.hibernate.dialect.MySQLDialect
+        jdbc.time_zone: UTC
   flyway:
     enabled: true
     baseline-on-migrate: true
@@ -24,27 +24,52 @@ spring:
   data:
     redis:
       host: ${CONSOLE_REDIS_HOST:127.0.0.1}
-      port: ${CONSOLE_REDIS_PORT:16381}
-      # A shared Redis deployment usually has a password; the default compose one does not.
+      port: ${CONSOLE_REDIS_PORT:6379}
+      # A shared Redis deployment usually has a password; a local one usually does not.
       password: ${CONSOLE_REDIS_PASSWORD:}
       timeout: 2s
-      lettuce:
-        pool:
-          max-active: 8
+      connect-timeout: 2s
 
 management:
   endpoints:
     web:
       exposure:
         include: health,info
-
-console:
-  # Bearer token an agent's management API was started with (endpointAuthToken), when it has one.
-  # A blank value means the console connects to agents that require no token.
-  agent-token: ${CONSOLE_AGENT_TOKEN:}
-  # How long a fetched snapshot stays in MySQL before the next refresh overwrites it.
-  snapshot-retention-days: ${CONSOLE_SNAPSHOT_RETENTION_DAYS:7}
+  endpoint:
+    health:
+      show-details: never
 
 springdoc:
   swagger-ui:
     path: /swagger-ui.html
+
+console:
+  # Bearer token an agent's management API was started with, when it has one.
+  agent-token: ${CONSOLE_AGENT_TOKEN:}
+  # How often the fleet is polled and each agent's decision ring is pulled, in milliseconds.
+  poll-interval-ms: ${CONSOLE_POLL_INTERVAL_MS:30000}
+  ai-pull-interval-ms: ${CONSOLE_AI_PULL_INTERVAL_MS:60000}
+  # How long a fetched snapshot stays before retention drops it.
+  snapshot-retention-days: ${CONSOLE_SNAPSHOT_RETENTION_DAYS:7}
+  jwt:
+    # At least 32 bytes. Set CONSOLE_JWT_SECRET in production; rotating it signs everyone out.
+    secret: ${CONSOLE_JWT_SECRET:}
+    ttl: ${CONSOLE_JWT_TTL:12h}
+  # Console sign-in with GitHub. Empty client id/secret means sign-in is unavailable.
+  github:
+    client-id: ${CONSOLE_GITHUB_CLIENT_ID:}
+    client-secret: ${CONSOLE_GITHUB_CLIENT_SECRET:}
+    # Empty for github.com (the OAuth host is github.com); GitHub Enterprise: https://<host>/api/v3
+    api-url: ${CONSOLE_GITHUB_API_URL:}
+    # Overrides the derived callback; registered on the OAuth app verbatim.
+    redirect-uri: ${CONSOLE_GITHUB_REDIRECT_URI:}
+    # Comma list of GitHub logins allowed in; empty means any account with a verified email.
+    allowed-logins: ${CONSOLE_GITHUB_ALLOWED_LOGINS:}
+    require-verified-email: ${CONSOLE_GITHUB_REQUIRE_VERIFIED_EMAIL:true}
+    scopes: ${CONSOLE_GITHUB_OAUTH_SCOPES:read:user user:email}
+    attempt-limit: ${CONSOLE_GITHUB_ATTEMPT_LIMIT:20}
+  security:
+    # Require a signed-in member for every /api call. Never turn this off on a shared host.
+    require-login: ${CONSOLE_REQUIRE_LOGIN:true}
+    # The SPA's public origin when it differs from the backend (the split container deployment).
+    frontend-base-url: ${CONSOLE_FRONTEND_BASE_URL:}

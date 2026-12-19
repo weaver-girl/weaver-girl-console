@@ -1,6 +1,8 @@
 package io.github.weavergirl.console.agent;
 
 import jakarta.persistence.Column;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -20,10 +22,12 @@ public class AgentSnapshot {
   @Column(name = "agent_id", nullable = false)
   private Long agentId;
 
-  @Column(name = "status_json", nullable = false, columnDefinition = "json")
+  @JdbcTypeCode(SqlTypes.JSON)
+  @Column(name = "status_json", nullable = false)
   private String statusJson;
 
-  @Column(name = "ai_json", columnDefinition = "json")
+  @JdbcTypeCode(SqlTypes.JSON)
+  @Column(name = "ai_json")
   private String aiJson;
 
   @Column(nullable = false)

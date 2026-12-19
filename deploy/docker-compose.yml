@@ -1,52 +1,59 @@
-# The console plus its MySQL and Redis. Copy .env.example to .env first and change every
-# password there: this file ships with none.
+# Weaver-Girl console, split into a frontend and a backend container.
+#
+# The public entry is the frontend container's nginx: it serves the SPA and forwards /api to the
+# backend container over this compose network. The backend keeps its own loopback port so the
+# host can probe it directly (the deploy health check uses it), and its host-side dependencies
+# (PostgreSQL, Redis) live on 127.0.0.1 as seen from inside the container.
+#
+#   docker compose -p weaver-girl-console -f deploy/docker-compose.yml up -d
+#
+# Every value comes from deploy/.env (see .env.example).
+name: weaver-girl-console
+
 services:
-  db:
-    image: mysql:8.0
+  backend:
+    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/weaver-girl-console-backend:${CONSOLE_TAG:-latest}
+    restart: unless-stopped
     environment:
-      MYSQL_DATABASE: weaver_console
-      MYSQL_USER: ${CONSOLE_DB_USER:?set CONSOLE_DB_USER in .env}
-      MYSQL_PASSWORD: ${CONSOLE_DB_PASSWORD:?set CONSOLE_DB_PASSWORD in .env}
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
-    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
-    volumes:
-      - db-data:/var/lib/mysql
-    healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-p$$MYSQL_ROOT_PASSWORD"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
-  redis:
-    image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes:
-      - redis-data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
-  console:
-    build: ../backend
-    environment:
-      CONSOLE_DB_URL: jdbc:mysql://db:3306/weaver_console?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&allowPublicKeyRetrieval=true&useSSL=false
-      CONSOLE_DB_USER: ${CONSOLE_DB_USER:?set CONSOLE_DB_USER in .env}
-      CONSOLE_DB_PASSWORD: ${CONSOLE_DB_PASSWORD:?set CONSOLE_DB_PASSWORD in .env}
-      CONSOLE_REDIS_HOST: redis
-      CONSOLE_REDIS_PORT: 6379
+      CONSOLE_PORT: 18130
+      CONSOLE_DB_URL: ${CONSOLE_DB_URL:?set CONSOLE_DB_URL}
+      CONSOLE_DB_USER: ${CONSOLE_DB_USER:?set CONSOLE_DB_USER}
+      CONSOLE_DB_PASSWORD: ${CONSOLE_DB_PASSWORD:?set CONSOLE_DB_PASSWORD}
+      CONSOLE_REDIS_HOST: ${CONSOLE_REDIS_HOST:?set CONSOLE_REDIS_HOST}
+      CONSOLE_REDIS_PORT: ${CONSOLE_REDIS_PORT:-6379}
       CONSOLE_REDIS_PASSWORD: ${CONSOLE_REDIS_PASSWORD:-}
+      # GitHub OAuth sign-in. Empty client id/secret means sign-in is unavailable.
+      CONSOLE_GITHUB_CLIENT_ID: ${CONSOLE_GITHUB_CLIENT_ID:-}
+      CONSOLE_GITHUB_CLIENT_SECRET: ${CONSOLE_GITHUB_CLIENT_SECRET:-}
+      CONSOLE_GITHUB_REDIRECT_URI: ${CONSOLE_GITHUB_REDIRECT_URI:-}
+      # Comma list of GitHub logins allowed in; empty means any account with a verified email.
+      CONSOLE_GITHUB_ALLOWED_LOGINS: ${CONSOLE_GITHUB_ALLOWED_LOGINS:-}
+      CONSOLE_JWT_SECRET: ${CONSOLE_JWT_SECRET:?set CONSOLE_JWT_SECRET}
+      # The browser's public origin: it derives the callback URL and the post-login redirect.
+      CONSOLE_FRONTEND_BASE_URL: ${CONSOLE_FRONTEND_BASE_URL:-}
       CONSOLE_AGENT_TOKEN: ${CONSOLE_AGENT_TOKEN:-}
+      JAVA_OPTS: "-XX:MaxRAMPercentage=75 -Duser.timezone=UTC"
     ports:
-      # Loopback by default: the console holds an agent token and is not opened beyond the host.
-      - "127.0.0.1:${CONSOLE_PORT:-18130}:18130"
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      # Loopback only: the host probes the health endpoint. Public traffic goes to the frontend.
+      - "127.0.0.1:18130:18130"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:18130/actuator/health | grep -q UP"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 50s
+    networks: [console]
 
-volumes:
-  db-data:
-  redis-data:
+  frontend:
+    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/weaver-girl-console-frontend:${CONSOLE_TAG:-latest}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${CONSOLE_FRONT_PORT:-18140}:80"
+    networks: [console]
+
+networks:
+  console:
+    driver: bridge

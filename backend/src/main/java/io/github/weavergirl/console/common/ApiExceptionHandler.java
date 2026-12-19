@@ -12,22 +12,26 @@ public class ApiExceptionHandler {
 
   @ExceptionHandler(ApiException.class)
   public ResponseEntity<Map<String, Object>> api(ApiException failure) {
-    return ResponseEntity.status(failure.status()).body(envelope(failure.getMessage()));
+    return ResponseEntity.status(failure.status()).body(envelope(failure));
   }
 
   @ExceptionHandler(IllegalArgumentException.class)
   public ResponseEntity<Map<String, Object>> badArgument(IllegalArgumentException failure) {
-    return ResponseEntity.badRequest().body(envelope(failure.getMessage()));
+    return ResponseEntity.badRequest().body(envelope(ApiException.badRequest(failure.getMessage())));
   }
 
   @ExceptionHandler(IllegalStateException.class)
   public ResponseEntity<Map<String, Object>> refused(IllegalStateException failure) {
-    return ResponseEntity.status(409).body(envelope(failure.getMessage()));
+    return ResponseEntity.status(409)
+        .body(envelope(new ApiException(409, "CONFLICT", failure.getMessage())));
   }
 
-  private static Map<String, Object> envelope(String message) {
+  private static Map<String, Object> envelope(ApiException failure) {
     Map<String, Object> body = new LinkedHashMap<>();
-    body.put("error", message == null ? "failed" : message);
+    body.put("error", failure.getMessage() == null ? "failed" : failure.getMessage());
+    if (failure.code() != null) {
+      body.put("code", failure.code());
+    }
     return body;
   }
 }

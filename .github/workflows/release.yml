@@ -1,0 +1,120 @@
+# Release: build the two images, push them to GHCR, deploy them and check health.
+#
+# Images: ghcr.io/<owner>/weaver-girl-console-backend and ...-frontend, tagged with the short
+# commit SHA (the deploy target) and `latest` (main only).
+#
+# Deploy path: GitHub-hosted runners cannot reach the host's SSH, so the deploy job connects from
+# the workstation over SSH with the DEPLOY_SSH_KEY secret, runs deploy/deploy.sh on the host, and
+# waits for the health check. A failed health check rolls the tag back to the previous one.
+# Everything the host needs (ghcr login, PostgreSQL, Redis, OAuth) is prepared once, see
+# deploy/landui-001/SERVER-NOTES.md.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  images:
+    name: build and push images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        run: echo "tag=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ secrets.GHCR_OWNER }}/weaver-girl-console-backend:${{ steps.meta.outputs.tag }}
+            ${{ env.REGISTRY }}/${{ secrets.GHCR_OWNER }}/weaver-girl-console-backend:latest
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+      - name: Frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/frontend/Dockerfile
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ secrets.GHCR_OWNER }}/weaver-girl-console-frontend:${{ steps.meta.outputs.tag }}
+            ${{ env.REGISTRY }}/${{ secrets.GHCR_OWNER }}/weaver-girl-console-frontend:latest
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+  deploy:
+    name: deploy to landui-001
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up SSH
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          echo "${{ secrets.CONSOLE_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Write the host's deploy config
+        run: |
+          set -euo pipefail
+          cat > /tmp/compose.env <<EOF
+          GHCR_OWNER=${{ secrets.GHCR_OWNER }}
+          CONSOLE_TAG=${{ needs.images.outputs.tag }}
+          CONSOLE_DB_URL=jdbc:postgresql://127.0.0.1:5432/weaver_console
+          CONSOLE_DB_USER=console
+          CONSOLE_DB_PASSWORD=${{ secrets.CONSOLE_DB_PASSWORD }}
+          CONSOLE_REDIS_HOST=127.0.0.1
+          CONSOLE_REDIS_PORT=6379
+          CONSOLE_REDIS_PASSWORD=${{ secrets.CONSOLE_REDIS_PASSWORD }}
+          CONSOLE_GITHUB_CLIENT_ID=${{ secrets.CONSOLE_GITHUB_CLIENT_ID }}
+          CONSOLE_GITHUB_CLIENT_SECRET=${{ secrets.CONSOLE_GITHUB_CLIENT_SECRET }}
+          CONSOLE_GITHUB_REDIRECT_URI=${{ secrets.CONSOLE_GITHUB_REDIRECT_URI }}
+          CONSOLE_GITHUB_ALLOWED_LOGINS=${{ secrets.CONSOLE_GITHUB_ALLOWED_LOGINS }}
+          CONSOLE_JWT_SECRET=${{ secrets.CONSOLE_JWT_SECRET }}
+          CONSOLE_FRONTEND_BASE_URL=${{ secrets.CONSOLE_FRONTEND_BASE_URL }}
+          CONSOLE_FRONT_PORT=${{ secrets.CONSOLE_FRONT_PORT }}
+          CONSOLE_AGENT_TOKEN=${{ secrets.CONSOLE_AGENT_TOKEN }}
+          EOF
+          # The GHCR pull token is the job's own token, valid for this run only.
+          printf '%s' '${{ secrets.GITHUB_TOKEN }}' > /tmp/ghcr-token
+          chmod 600 /tmp/compose.env /tmp/ghcr-token
+
+      - name: Deploy and health-check
+        run: |
+          set -euo pipefail
+          SSH=(ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes cc11001100@192.168.1.90)
+          # 1. the compose variables (the only file with the DB, OAuth and JWT values)
+          "${SSH[@]}" "sudo install -d -m 700 -o root -g root /opt/weaver-girl-console/deploy && sudo install -m 600 -o root -g root /dev/stdin /opt/weaver-girl-console/deploy/.env" < /tmp/compose.env
+          # 2. the GHCR pull token, then pull, start and health-check with rollback on failure
+          "${SSH[@]}" "sudo install -m 600 -o root -g root /dev/stdin /opt/weaver-girl-console/ghcr-token" < /tmp/ghcr-token
+          "${SSH[@]}" "sudo GHCR_USER='${{ github.actor }}' bash /opt/weaver-girl-console/deploy/deploy.sh ${{ needs.images.outputs.tag }}"
+

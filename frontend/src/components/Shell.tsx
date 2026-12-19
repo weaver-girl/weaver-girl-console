@@ -1,12 +1,16 @@
-import { ApartmentOutlined, DashboardOutlined, MenuOutlined, NodeIndexOutlined } from '@ant-design/icons'
-import { Button, Drawer, Grid, Layout, Menu, Typography } from 'antd'
+import { ApartmentOutlined, DashboardOutlined, LogoutOutlined, MenuOutlined, NodeIndexOutlined } from '@ant-design/icons'
+import { Avatar, Button, Drawer, Grid, Layout, Menu, Space, Tooltip, Typography } from 'antd'
 import { useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
+import type { SessionUser } from '../lib/auth'
 
 const { Header, Sider, Content } = Layout
 
-/** The frame: a dark rail with three destinations on wide screens, collapsed into a drawer on narrow. */
-export default function Shell() {
+/**
+ * The frame: a dark rail with the destinations on wide screens, collapsed into a drawer on narrow,
+ * and the signed-in GitHub account on the right.
+ */
+export default function Shell({ user, onSignOut }: { user: SessionUser; onSignOut: () => void }) {
   const location = useLocation()
   const screens = Grid.useBreakpoint()
   const [drawer, setDrawer] = useState(false)
@@ -20,6 +24,23 @@ export default function Shell() {
     <div style={{ padding: '16px 20px', color: '#9aa4b2', fontSize: 12, lineHeight: 1.7 }}>
       <NodeIndexOutlined /> 数据来自各实例的管理 API，与注册中心互补。
     </div>
+  )
+  const who = (
+    <Space size={8}>
+      <Avatar size={26} src={user.avatarUrl ?? undefined}>
+        {(user.login ?? '?').slice(0, 1).toUpperCase()}
+      </Avatar>
+      <Typography.Text style={{ color: '#c4cdda', fontSize: 13 }}>@{user.login}</Typography.Text>
+      <Tooltip title="退出登录">
+        <Button
+          type="text"
+          size="small"
+          icon={<LogoutOutlined style={{ color: '#9aa4b2' }} />}
+          onClick={onSignOut}
+          aria-label="退出登录"
+        />
+      </Tooltip>
+    </Space>
   )
 
   return (
@@ -37,6 +58,7 @@ export default function Shell() {
           Weaver-Girl 控制台
         </Typography.Title>
         <Typography.Text style={{ color: '#7d8ba1', fontSize: 13 }}>织女 · 运行时控制面</Typography.Text>
+        <div style={{ marginLeft: 'auto' }}>{who}</div>
       </Header>
       <Layout>
         {screens.lg && (
