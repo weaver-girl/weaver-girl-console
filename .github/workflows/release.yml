@@ -63,7 +63,7 @@ jobs:
   deploy:
     name: deploy to landui-001
     needs: images
-    runs-on: [self-hosted, linux, x64, landui-001]
+    runs-on: [self-hosted, linux, x64]
     timeout-minutes: 15
     environment: production
     concurrency:
