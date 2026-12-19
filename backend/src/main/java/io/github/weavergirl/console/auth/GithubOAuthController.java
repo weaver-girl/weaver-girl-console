@@ -157,7 +157,7 @@ public class GithubOAuthController {
   /** The signed-in member, for the SPA to render and to confirm the token still works. */
   @GetMapping("/me")
   public Map<String, Object> me() {
-    Long id = SessionAuthFilter.currentGithubId();
+    Long id = SessionAuthFilter.currentUserId();
     ConsoleUser user =
         id == null
             ? null

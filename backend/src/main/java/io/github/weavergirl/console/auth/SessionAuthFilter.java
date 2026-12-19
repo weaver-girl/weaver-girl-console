@@ -65,13 +65,15 @@ public class SessionAuthFilter extends OncePerRequestFilter {
       return;
     }
     List<SimpleGrantedAuthority> authorities = List.of(new SimpleGrantedAuthority("ROLE_USER"));
+    // The principal is the member row's id, which is what the token's subject and every
+    // controller's lookup use. The GitHub id is a different number and is never a key here.
     SecurityContextHolder.getContext()
         .setAuthentication(
-            new UsernamePasswordAuthenticationToken(user.getGithubId(), null, authorities));
+            new UsernamePasswordAuthenticationToken(user.getId(), null, authorities));
   }
 
-  /** The member id a controller reads out of the authenticated principal. */
-  public static Long currentGithubId() {
+  /** The member id a controller reads out of the authenticated principal, or null. */
+  public static Long currentUserId() {
     Object principal = SecurityContextHolder.getContext().getAuthentication() == null
         ? null
         : SecurityContextHolder.getContext().getAuthentication().getPrincipal();
