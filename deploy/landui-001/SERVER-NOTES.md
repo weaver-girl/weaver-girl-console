@@ -82,3 +82,39 @@ sudo GHCR_USER=CC11001100 ./deploy.sh <tag>   # pull, up, health-check, rollback
 - Plugin options are **flat top-level scalars** namespaced as `plugins.<pluginName>.<key>`
   (e.g. `plugins.jetty.slowRequestThreshold`).
 - `exception-monitor` requires an option (`classPattern`); with none it joins the inactive set.
+
+## How the containers actually run on this host (current state)
+
+The host has no working path to GHCR (no public pull: the packages are private and the org
+settings cannot be changed from here; GitHub also cannot reach the host's SSH). Until a
+self-hosted runner exists, the stack is brought up by hand from the workstation:
+
+```bash
+# workstation
+scripts/build.sh
+scp backend/target/weaver-girl-console.jar landui-001:/tmp/console.jar
+tar czf /tmp/spa.tgz -C frontend/dist . && scp /tmp/spa.tgz landui-001:/tmp/
+scp deploy/frontend/nginx.conf landui-001:/tmp/nginx.conf   # only after a config change
+# host
+install -m 644 /tmp/nginx.conf /opt/weaver-girl-console/deploy/frontend-nginx.conf
+/opt/weaver-girl-console/deploy/up.sh /tmp/console.jar /tmp/spa.tgz
+```
+
+`up.sh` puts the jar in `/opt/weaver-girl-console/app/console.jar` and the SPA in
+`/opt/weaver-girl-console/spa/`, then starts both containers on the host network
+(`weaver-girl-console-backend`, `weaver-girl-console-frontend:local`). The frontend image is
+built on the workstation and copied with `docker save | gzip | scp | docker load`; the backend
+runs the `eclipse-temurin:21-jre` image already on the host with the jar bind-mounted.
+
+The public entry is `https://weaver.myaigchub.cn/`; `/api/**` answers 401 without a session
+(GitHub sign-in is the gate), and `/demo`, `/demo-admin` are the sample agent's demo surface.
+
+## GitHub-hosted-runner limits (why CI cannot deploy here)
+
+A GitHub-hosted runner has no route to the LAN and the host has no route back to it
+(`192.168.1.83` is only reachable from the LAN side). The deploy job therefore needs a runner
+installed on this host. Installing one requires downloading the runner archive from
+github.com/actions/runner/releases — this host reaches it at ~20KB/s and every fetch is cut
+short, so the archive never completes. Once the runner is installed (`/opt/wgc-runner`, label
+`landui-001`), the deploy job in `.github/workflows/release.yml` pulls the GHCR images and runs
+`deploy.sh`; GHCR itself then needs a pull token or public packages, see the previous note.

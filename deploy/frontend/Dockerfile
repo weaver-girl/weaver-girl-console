@@ -9,6 +9,9 @@ COPY frontend/ ./
 RUN npm run build
 
 FROM nginx:1.27-alpine
-COPY deploy/frontend/nginx.conf /etc/nginx/conf.d/default.conf
+COPY deploy/frontend/nginx.conf /etc/nginx/templates/default.conf.template
+# Defaults for a compose network; deploy/landui-001/SERVER-NOTES.md shows the host-network run.
+ENV BACKEND_UPSTREAM=backend:18130 \
+    FRONTEND_PORT=80
 COPY --from=build /build/dist /usr/share/nginx/html
 EXPOSE 80
