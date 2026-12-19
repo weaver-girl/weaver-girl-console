@@ -14,7 +14,10 @@ ROOT=/opt/weaver-girl-console
 COMPOSE=(docker compose -p weaver-girl-console -f "$ROOT/deploy/docker-compose.yml")
 
 cd "$ROOT/deploy"
-docker login ghcr.io -u "${GHCR_USER:-weaver-girl}" --password-stdin < "$ROOT/ghcr-token"
+# The packages are public; when they are not, a token at $ROOT/ghcr-token makes the pull work.
+if [ -s "$ROOT/ghcr-token" ]; then
+  docker login ghcr.io -u "${GHCR_USER:-weaver-girl}" --password-stdin < "$ROOT/ghcr-token"
+fi
 
 # Remember the tag that is running now, so a failed health check can go back to it.
 if [ -f "$ROOT/current-tag" ]; then

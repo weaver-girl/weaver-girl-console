@@ -98,6 +98,19 @@ jobs:
           install -m 644 deploy/docker-compose.yml /opt/weaver-girl-console/deploy/docker-compose.yml
           install -m 755 deploy/deploy.sh /opt/weaver-girl-console/deploy/deploy.sh
 
+      - name: Make the packages readable by the host
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+        run: |
+          # The pull that follows is anonymous (no docker login inside deploy.sh), so the
+          # package has to be public. Needs a token with `write:packages`; skip when unset.
+          if [ -z "${GH_TOKEN:-}" ]; then echo "no PACKAGES_TOKEN; packages stay private"; exit 0; fi
+          for pkg in weaver-girl-console-backend weaver-girl-console-frontend; do
+            gh api -X PATCH "orgs/${{ secrets.GHCR_OWNER }}/packages/container/$pkg" \
+              -f visibility=public || true
+          done
+
       - name: Pull, start and health-check
         run: |
           set -euo pipefail
