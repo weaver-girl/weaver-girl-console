@@ -103,3 +103,16 @@ jobs:
           set -euo pipefail
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           GHCR_USER="${{ github.actor }}" /opt/weaver-girl-console/deploy/deploy.sh "${{ needs.images.outputs.tag }}"
+
+      - name: Keep the newest images only
+        if: always()
+        continue-on-error: true
+        env:
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          if [ -z "${GHCR_TOKEN:-}" ]; then
+            echo "GHCR_TOKEN is not set; skipping the tag prune"
+            exit 0
+          fi
+          bash deploy/prune-ghcr.sh "${{ secrets.GHCR_OWNER }}" 3
