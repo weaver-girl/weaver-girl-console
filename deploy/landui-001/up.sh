@@ -6,7 +6,6 @@
 # frontend nginx also runs on the host network and forwards /api to 127.0.0.1:18130.
 set -euo pipefail
 ROOT=/opt/weaver-girl-console
-TAG="${CONSOLE_TAG:-manual-$(date +%Y%m%d%H%M)}"
 
 if [ "$#" -ge 1 ] && [ -n "$1" ]; then install -m 644 "$1" "$ROOT/app/console.jar"; fi
 if [ "$#" -ge 2 ] && [ -n "$2" ]; then
@@ -15,7 +14,7 @@ if [ "$#" -ge 2 ] && [ -n "$2" ]; then
 fi
 
 docker rm -f weaver-girl-console-backend > /dev/null 2>&1 || true
-CONSOLE_TAG="$TAG" "$ROOT/deploy/run-backend-env.sh" > /dev/null
+CONSOLE_TAG="${CONSOLE_TAG:-manual-$(date +%Y%m%d%H%M)}" "$ROOT/deploy/run-backend-env.sh" > /dev/null
 
 docker rm -f weaver-girl-console-frontend > /dev/null 2>&1 || true
 docker run -d --name weaver-girl-console-frontend --restart unless-stopped --network host \

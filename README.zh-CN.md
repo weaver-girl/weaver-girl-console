@@ -17,15 +17,18 @@
 | **实例群** | 按管理地址注册实例；定时扫描 `/status` 存快照，总览页汇总全量计数 |
 | **实例** | 实时计数（拦截器数、累计拦截、AI 状态）、快照时间线、一键刷新 |
 | **Hook 规则** | 经 agent 的 `POST /ai/command` 下发 `STANDARD`/`CATCH`/`FIELD` 规则；由 agent 自己的切点解析与审查规则裁决，被拒时原样展示拒绝原因且不落库 |
-| **AI 治理** | 把 agent 的 `/ai/decisions` 环形拉进 MySQL（去重），跨实例查看结论、引擎、理由与请求来源 |
+| **AI 治理** | 把 agent 的 `/ai/decisions` 环形拉进 PostgreSQL（去重），跨实例查看结论、引擎、理由与请求来源 |
 | **对外** | 单端口同时服务 API 与界面；`/swagger-ui.html` 提供接口文档 |
 
 控制台**从不**进入 agent 的 JVM、也**从不执行**模型给出的答案：它发的就是 curl 也会发的那句自然
 语言指令，由 agent 用自己的注册表、解析器与（启用时的）治理审查来落地。
 
+>> **登录**：控制台用 GitHub OAuth 登录（无密码）。申请 Client ID / Secret 的完整步骤见
+>> [`docs/03-github-oauth.zh-CN.md`](docs/03-github-oauth.zh-CN.md)。
+
 ## 技术栈
 
-- **后端** Spring Boot 3.5 · Spring Data JPA · Flyway · Springdoc · MySQL 8 · Redis
+- **后端** Spring Boot 3.5 · Spring Security · Spring Data JPA · Flyway · Springdoc · PostgreSQL 16 · Redis
 - **前端** TypeScript · React 19 · Ant Design 5 · Vite 6 · React Router 7
 
 ## 运行
@@ -34,7 +37,7 @@
 # 1. 构建前端并打进后端，再打包 jar
 scripts/build.sh
 
-# 2. 指向一个 MySQL/Redis（默认与注册中心的本地 compose 一致：13311/16381）
+# 2. 指向一个 PostgreSQL/Redis（主机上的 5432/6379，或整栈 compose）
 scripts/run-local.sh --daemon      # http://127.0.0.1:18130
 
 # 或整栈 Docker（先把 deploy/.env.example 复制成 deploy/.env）
@@ -67,9 +70,9 @@ curl -X POST http://127.0.0.1:18130/api/agents \
 
 ## 首版边界
 
-- **鉴权**：当前 API 无鉴权、compose 只绑 loopback。对外暴露前请置于反代之后并加 TLS 与 SSO；
-  用户模型与 RBAC 是下一步，不在本版。
-- **实例令牌**在 MySQL 明文存储；上生产前应做静态加密（KMS 或列加密）。
+- **鉴权**：API 要求 GitHub OAuth 会话（无会话返回 401），compose 只绑 loopback，公网入口在 nginx 之后加 TLS。
+  只读/维护者等 RBAC 是下一步，不在本版。
+- **实例令牌**在 PostgreSQL 明文存储；上生产前应做静态加密（KMS 或列加密）。
 - 冗余字段原样存进 `status_json`，agent 新增计数字段无需改表即可显示。
 
 ## 许可
