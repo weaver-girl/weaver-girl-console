@@ -116,7 +116,7 @@ public class GithubOAuthClient {
               .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
               .build();
       HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-      com.fasterxml.jackson.databind.JsonNode node = Json.mapper().readTree(response.body());
+      com.fasterxml.jackson.databind.JsonNode node = io.github.weavergirl.console.common.Json.mapper().readTree(response.body());
       if (response.statusCode() >= 400 || node.has("error")) {
         String error = text(node, "error");
         String description = text(node, "error_description");
@@ -203,7 +203,7 @@ public class GithubOAuthClient {
         throw io.github.weavergirl.console.common.ApiException.badRequest(
             "GitHub 用户信息读取失败（HTTP " + response.statusCode() + "）");
       }
-      return Json.mapper().readTree(response.body());
+      return io.github.weavergirl.console.common.Json.mapper().readTree(response.body());
     } catch (IOException | InterruptedException unreachable) {
       if (unreachable instanceof InterruptedException) {
         Thread.currentThread().interrupt();

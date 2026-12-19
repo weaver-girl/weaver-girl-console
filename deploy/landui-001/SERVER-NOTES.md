@@ -1,83 +1,84 @@
 # landui-001 production notes (Weaver-Girl console)
 
-What runs on the host and how to redeploy it. The host is `landui-001`
+What runs on the host and how it is deployed. The host is `landui-001`
 (`ssh landui-001`, Ubuntu 24.04, 4 vCPU / 8G). Public entry:
 `https://weaver.myaigchub.cn` (A record `weaver` -> 43.228.79.80 in Aliyun DNS).
 
-## Topology
+## Architecture: two containers, one origin
 
 | Piece | Where | Port | Fronted by |
 | --- | --- | --- | --- |
-| Console (Spring Boot, jar) | `weaver-girl-console.service` | 127.0.0.1:18130 | nginx 12443 `/` |
-| Sample app + agent (Jetty + javaagent) | `weaver-girl-sample.service` | 18110 (app) / 19430 (management API) | nginx `/demo/` and `/demo-admin/` |
-| Stand-in OpenAI-compatible model | `weaver-demo-llm.service` | 127.0.0.1:19500 | loopback only |
-| MySQL | host `mysqld`, db `weaver_console` | 127.0.0.1:3306 | user `console` (GRANT on that db only) |
-| Redis | host `redis-server` | 127.0.0.1:6379 | `CONSOLE_REDIS_PASSWORD` in `bin/env.sh` (0600) |
+| Frontend (SPA, nginx) | container `weaver-girl-console-frontend` | 127.0.0.1:18140 | host nginx `/` |
+| Backend (Spring Boot) | container `weaver-girl-console-backend` | 127.0.0.1:18130 | frontend nginx `/api` |
+| PostgreSQL 16 (host package) | host `postgresql`, db `weaver_console` | 127.0.0.1:5432 | user `console` |
+| Redis (host package) | host `redis-server` | 127.0.0.1:6379 | password in the compose env file |
+| Demo sample agent (optional) | systemd `weaver-girl-sample` | 18110 (app) / 19430 (management) | host nginx `/demo`, `/demo-admin` |
+| Demo model stand-in (optional) | systemd `weaver-demo-llm` | 127.0.0.1:19500 | loopback only |
 
-nginx: `/etc/nginx/sites-available/weaver.myaigchub.cn.conf` (symlinked into
-`sites-enabled`), listening on 12380/12443 behind the host's SSLH multiplexer on :80/:443
-(the `*.myaigchub.cn` wildcard cert is in `/etc/nginx/ssl/`). The whole vhost is behind
-HTTP Basic: the console has no authentication of its own yet, and its API can apply hooks
-to registered agents. The credential file is `/etc/nginx/weaver.htpasswd` (root:www-data,
-0640) and is not in the repository.
+The frontend container's nginx serves the SPA and proxies `/api` to the backend container over
+the compose network, so the browser sees one origin. The backend container keeps a loopback host
+port only for the deploy health check.
 
-## Layout on the host
+Authentication is **GitHub OAuth** (`/api/auth/github/start|callback|status|me`): a one-time state
+in Redis, verified-email or allow-list admission, and a stateless JWT in the SPA. There is no
+Basic auth on the vhost any more; the host nginx only terminates TLS and forwards.
+
+## Host files
 
 ```
-/opt/weaver-girl-console/app/console.jar     the fat jar (frontend baked in)
-/opt/weaver-girl-console/bin/env.sh          env for the service (0600)
-/opt/weaver-girl-console/bin/start.sh        ExecStart
-/opt/weaver-girl-console/logs/app.log        stdout/stderr
-/opt/weaver-girl-agent/                       agent jar, sample classes+jar, lib/*.jar, plugins/*1.1.0.jar
-/opt/weaver-girl-sample/agent.yml             the agent's YAML config (shape below matters)
-/opt/weaver-girl-sample/bin/start.sh          javaagent + sample launcher
-/opt/weaver-girl-sample/demo-llm.py           stand-in model (only reachable on 127.0.0.1)
-/opt/weaver-girl-sample/logs/app.log
+/opt/weaver-girl-console/deploy/docker-compose.yml   installed by the Release workflow
+/opt/weaver-girl-console/deploy/.env                 compose variables (0600, DB/OAuth/JWT)
+/opt/weaver-girl-console/deploy/deploy.sh            pull, up, health check, rollback
+/opt/weaver-girl-console/current-tag                 the tag that passed its health check
+/etc/nginx/sites-available/weaver.myaigchub.cn.conf  vhost (nginx 12380/12443 behind sslh)
 ```
 
-## Agent config rules that bit us
+## CI/CD
 
-- Only **one** top-level `plugins` key. A second `plugins:` block (e.g. a bare `servlet:` map)
-  makes SnakeYAML report "duplicate keys found : plugins" and the block is dropped.
-- Plugin options are **flat top-level scalars** namespaced as
-  `plugins.<pluginName>.<key>` (e.g. `plugins.jetty.slowRequestThreshold`). A YAML map under
-  `servlet:` does not reach the plugin.
+`.github/workflows/ci.yml` tests the backend and builds the SPA on every push and PR.
+`.github/workflows/release.yml` (on main) builds both images, pushes
+`ghcr.io/weaver-girl/weaver-girl-console-backend:<sha>` and `...-frontend:<sha>` (plus `latest`
+on main), then deploys. Old GHCR versions are pruned to the newest few after each release.
+
+The deploy job runs on a self-hosted runner on this host (`landui-001` label), because a
+GitHub-hosted runner has no route into the LAN. Install it once:
+
+```bash
+mkdir -p /opt/wgc-runner && cd /opt/wgc-runner
+curl -fsSL -O https://github.com/actions/runner/releases/download/v2.329.0/actions-runner-linux-x64-2.329.0.tar.gz
+tar xzf actions-runner-linux-x64-2.329.0.tar.gz
+./config.sh --url https://github.com/weaver-girl/weaver-girl-console \
+  --token <registration-token> --name landui-001 --labels landui-001 --unattended
+./svc.sh install && ./svc.sh start
+```
+
+The runner user needs docker access (`usermod -aG docker <runner-user>`) and write access to
+`/opt/weaver-girl-console`.
+
+## GitHub OAuth app
+
+Create an OAuth app (Settings -> Developer settings -> OAuth Apps) with
+
+- Homepage URL: `https://weaver.myaigchub.cn`
+- Authorization callback URL: `https://weaver.myaigchub.cn/api/auth/github/callback`
+
+and put its Client ID / Secret into the `CONSOLE_GITHUB_CLIENT_ID` / `CONSOLE_GITHUB_CLIENT_SECRET`
+repo secrets, together with `CONSOLE_JWT_SECRET` (32+ random bytes) and the database passwords.
+`CONSOLE_GITHUB_ALLOWED_LOGINS` is a comma list of GitHub logins admitted; empty means any account
+with a verified email.
+
+## Redeploying by hand
+
+```bash
+cd /opt/weaver-girl-console/deploy
+docker login ghcr.io                          # once per token lifetime
+sudo GHCR_USER=CC11001100 ./deploy.sh <tag>   # pull, up, health-check, rollback
+```
+
+## Agent config rules that bit us (demo only)
+
+- Only **one** top-level `plugins` key. A second `plugins:` block makes SnakeYAML report
+  "duplicate keys found : plugins" and the block is dropped.
+- Plugin options are **flat top-level scalars** namespaced as `plugins.<pluginName>.<key>`
+  (e.g. `plugins.jetty.slowRequestThreshold`).
 - `exception-monitor` requires an option (`classPattern`); with none it joins the inactive set.
-- Triage subscribes to the event bus; useful event types in this sample are `slow-jetty`
-  (Jetty plugin, threshold `plugins.jetty.slowRequestThreshold`), `slow-query` (JDBC),
-  `exception` (exception-monitor, active when `classPattern` is set) and `request-error`
-  (servlet plugin). The sample's own `UserServlet` goes through `HttpServlet.service`, not the
-  servlet plugin's `slow-request` path, so `slow-jetty` is the request-level signal that fires
-  here.
-
-## Redeploying
-
-Releases are built on the workstation and copied, not built by CI: the frontend build and
-`mvn package` are cheap locally, and the Actions minute budget is not spent on a demo.
-
-```bash
-# 1. workstation
-scripts/build.sh                                   # frontend -> backend/static -> fat jar
-scp backend/target/weaver-girl-console.jar landui-001:/opt/weaver-girl-console/app/console.jar
-# 2. host
-systemctl restart weaver-girl-console
-curl -s http://127.0.0.1:18130/actuator/health    # {"status":"UP"}
-```
-
-Agent/sample changes (only after a `weaver-girl` build):
-
-```bash
-scp weaver-girl-agent/target/weaver-girl-agent-1.1.0.jar landui-001:/opt/weaver-girl-agent/
-scp -r weaver-girl-agent/target/plugins/*-1.1.0.jar landui-001:/opt/weaver-girl-agent/plugins/
-systemctl restart weaver-girl-sample
-```
-
-## Demo surface
-
-`https://weaver.myaigchub.cn/` console · `/demo/health` · `/demo/users?name=X` ·
-`/demo/users?slow=true` (6s; produces a `slow-jetty` incident, which triage scores) ·
-`/demo-admin/status` · `/demo-admin/ai/decisions`.
-
-Note: `totalIntercepts` on the agent's `/status` only counts calls that reached an
-**already-weaving** class (`InterceptorHolder`), so freshly registered hooks do not raise it on
-classes that were transformed earlier; the per-hook registrations show in `/lifecycle` instead.
