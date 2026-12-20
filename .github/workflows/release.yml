@@ -60,10 +60,9 @@ jobs:
   # on it (label `landui-001`) executes this job locally, so docker, compose and the loopback
   # health check all run where the containers are. It is installed once by hand, see
   # deploy/landui-001/SERVER-NOTES.md.
-  # The host sits on a LAN that GitHub-hosted runners cannot reach and cannot be given a
-  # self-hosted runner (its download of the runner archive never completes). The public SSH on
-  # the same host (port 26451 through sslh) is reachable from anywhere, so the job opens a
-  # reverse tunnel there (relay:19222 -> 127.0.0.1:22), then deploys over that tunnel.
+  # The host's SSH is published on 43.228.79.80:26451 (through sslh), so this job dials it
+  # directly, installs the env file and scripts, and runs deploy/deploy.sh, which pulls the
+  # images, restarts the containers, health-checks and rolls back on failure.
   deploy:
     name: deploy to landui-001
     needs: images
@@ -73,22 +72,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Open the reverse tunnel through the relay
-        env:
-          TUNNEL_KEY: ${{ secrets.TUNNEL_SSH_KEY }}
+      - name: Set up SSH
         run: |
           set -euo pipefail
-          install -m 700 -d ~/.ssh-tunnel
-          printf '%s\n' "$TUNNEL_KEY" > ~/.ssh-tunnel/id_ed25519
-          chmod 600 ~/.ssh-tunnel/id_ed25519
+          install -m 700 -d ~/.ssh
+          printf '%s\n' '${{ secrets.DEPLOY_SSH_KEY }}' > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
           echo "${{ secrets.CONSOLE_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
-          ssh -i ~/.ssh-tunnel/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes \
-            -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -f -N -p 26451 \
-            -R 19222:127.0.0.1:22 root@43.228.79.80
-          echo "reverse tunnel opened on the relay"
 
-      - name: Write the host's deploy env
+      - name: Write the host's env and GHCR token
         run: |
           set -euo pipefail
           umask 077
@@ -109,19 +102,19 @@ jobs:
           CONSOLE_FRONT_PORT=${{ secrets.CONSOLE_FRONT_PORT }}
           CONSOLE_AGENT_TOKEN=${{ secrets.CONSOLE_AGENT_TOKEN }}
           EOF
+          # The GHCR token is the job's own token; it is valid for this run only.
+          printf '%s' '${{ secrets.GITHUB_TOKEN }}' > /tmp/ghcr-token
 
-      - name: Deploy over the tunnel
+      - name: Deploy over SSH
         run: |
           set -euo pipefail
-          SSH=(ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -p 26451)
-          install -m 700 -d ~/.ssh
-          printf '%s\n' '${{ secrets.DEPLOY_SSH_KEY }}' > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          # 1. the env file (the only place with DB/OAuth/JWT values)
-          cat /tmp/compose.env | "${SSH[@]}" root@43.228.79.80 \
-            "sudo install -d -m 700 /opt/weaver-girl-console/deploy && sudo install -m 600 /dev/stdin /opt/weaver-girl-console/deploy/.env"
-          # 2. the deploy script, then pull+up+health check with rollback
-          "${SSH[@]}" root@43.228.79.80 \
-            "sudo install -m 755 /dev/stdin /opt/weaver-girl-console/deploy.sh" < deploy/deploy.sh
-          "${SSH[@]}" root@43.228.79.80 \
-            "sudo GHCR_USER='${{ github.actor }}' bash /opt/weaver-girl-console/deploy.sh '${{ needs.images.outputs.tag }}'"
+          SSH=(ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -p 26451 root@43.228.79.80)
+          # 1. the env file and the GHCR token
+          "${SSH[@]}" "sudo install -d -m 700 /opt/weaver-girl-console/deploy" < /dev/null
+          cat /tmp/compose.env | "${SSH[@]}" "sudo install -m 600 /dev/stdin /opt/weaver-girl-console/deploy/.env"
+          cat /tmp/ghcr-token | "${SSH[@]}" "sudo install -m 600 /dev/stdin /opt/weaver-girl-console/ghcr-token"
+          # 2. the compose file and the deploy script
+          cat deploy/docker-compose.yml | "${SSH[@]}" "sudo install -m 644 /dev/stdin /opt/weaver-girl-console/deploy/docker-compose.yml"
+          cat deploy/deploy.sh | "${SSH[@]}" "sudo install -m 755 /dev/stdin /opt/weaver-girl-console/deploy.sh"
+          # 3. pull, start, health-check, rollback on failure
+          "${SSH[@]}" "sudo GHCR_USER='${{ github.actor }}' bash /opt/weaver-girl-console/deploy.sh '${{ needs.images.outputs.tag }}'"
