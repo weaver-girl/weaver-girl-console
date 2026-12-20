@@ -18,7 +18,7 @@ CONSOLE_TAG="${CONSOLE_TAG:-manual-$(date +%Y%m%d%H%M)}" "$ROOT/deploy/run-backe
 
 docker rm -f weaver-girl-console-frontend > /dev/null 2>&1 || true
 docker run -d --name weaver-girl-console-frontend --restart unless-stopped --network host \
-  -e BACKEND_UPSTREAM=127.0.0.1:18130 -e FRONTEND_PORT=18140 \
+  -e BACKEND_UPSTREAM=127.0.0.1:18130 -e FRONTEND_PORT=18140 -e FRONTEND_BIND=127.0.0.1 \
   weaver-girl-console-frontend:local > /dev/null
 
 for i in $(seq 1 40); do

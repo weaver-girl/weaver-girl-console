@@ -1,9 +1,8 @@
 # Weaver-Girl console, split into a frontend and a backend container.
 #
 # The public entry is the frontend container's nginx: it serves the SPA and forwards /api to the
-# backend container over this compose network. The backend keeps its own loopback port so the
-# host can probe it directly (the deploy health check uses it), and its host-side dependencies
-# (PostgreSQL, Redis) live on 127.0.0.1 as seen from inside the container.
+# backend on 127.0.0.1:18130. Both containers run on the host network and bind loopback only, so
+# they reach the host's PostgreSQL and Redis without exposing anything to the LAN.
 #
 #   docker compose -p weaver-girl-console -f deploy/docker-compose.yml up -d
 #
@@ -12,10 +11,12 @@ name: weaver-girl-console
 
 services:
   backend:
+    container_name: weaver-girl-console-backend
     image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/weaver-girl-console-backend:${CONSOLE_TAG:-latest}
     restart: unless-stopped
     environment:
       CONSOLE_PORT: 18130
+      CONSOLE_BIND_ADDRESS: 127.0.0.1
       CONSOLE_DB_URL: ${CONSOLE_DB_URL:?set CONSOLE_DB_URL}
       CONSOLE_DB_USER: ${CONSOLE_DB_USER:?set CONSOLE_DB_USER}
       CONSOLE_DB_PASSWORD: ${CONSOLE_DB_PASSWORD:?set CONSOLE_DB_PASSWORD}
@@ -33,27 +34,26 @@ services:
       CONSOLE_FRONTEND_BASE_URL: ${CONSOLE_FRONTEND_BASE_URL:-}
       CONSOLE_AGENT_TOKEN: ${CONSOLE_AGENT_TOKEN:-}
       JAVA_OPTS: "-XX:MaxRAMPercentage=75 -Duser.timezone=UTC"
-    ports:
-      # Loopback only: the host probes the health endpoint. Public traffic goes to the frontend.
-      - "127.0.0.1:18130:18130"
+    # Host network: the container reaches the host's PostgreSQL and Redis on 127.0.0.1, which a
+    # bridge network cannot. The server binds loopback via CONSOLE_BIND_ADDRESS.
+    network_mode: host
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:18130/actuator/health | grep -q UP"]
       interval: 10s
       timeout: 5s
       retries: 12
       start_period: 50s
-    networks: [console]
 
   frontend:
+    container_name: weaver-girl-console-frontend
     image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/weaver-girl-console-frontend:${CONSOLE_TAG:-latest}
     restart: unless-stopped
     depends_on:
       backend:
         condition: service_healthy
-    ports:
-      - "127.0.0.1:${CONSOLE_FRONT_PORT:-18140}:80"
-    networks: [console]
-
-networks:
-  console:
-    driver: bridge
+    environment:
+      BACKEND_UPSTREAM: 127.0.0.1:18130
+      FRONTEND_PORT: ${CONSOLE_FRONT_PORT:-18140}
+      FRONTEND_BIND: 127.0.0.1
+    # Same reason as the backend: it forwards /api to 127.0.0.1:18130. It binds loopback.
+    network_mode: host

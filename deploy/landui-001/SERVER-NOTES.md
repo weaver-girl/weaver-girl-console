@@ -8,16 +8,17 @@ What runs on the host and how it is deployed. The host is `landui-001`
 
 | Piece | Where | Port | Fronted by |
 | --- | --- | --- | --- |
-| Frontend (SPA, nginx) | container `weaver-girl-console-frontend` | 127.0.0.1:18140 | host nginx `/` |
-| Backend (Spring Boot) | container `weaver-girl-console-backend` | 127.0.0.1:18130 | frontend nginx `/api` |
+| Frontend (SPA, nginx) | container `weaver-girl-console-frontend` | 127.0.0.1:18140 (host network) | host nginx `/` |
+| Backend (Spring Boot) | container `weaver-girl-console-backend` | 127.0.0.1:18130 (host network) | frontend nginx `/api` |
 | PostgreSQL 16 (host package) | host `postgresql`, db `weaver_console` | 127.0.0.1:5432 | user `console` |
 | Redis (host package) | host `redis-server` | 127.0.0.1:6379 | password in the compose env file |
 | Demo sample agent (optional) | systemd `weaver-girl-sample` | 18110 (app) / 19430 (management) | host nginx `/demo`, `/demo-admin` |
 | Demo model stand-in (optional) | systemd `weaver-demo-llm` | 127.0.0.1:19500 | loopback only |
 
-The frontend container's nginx serves the SPA and proxies `/api` to the backend container over
-the compose network, so the browser sees one origin. The backend container keeps a loopback host
-port only for the deploy health check.
+Both containers run with `network_mode: host` and bind loopback only (the backend through
+`CONSOLE_BIND_ADDRESS`, the frontend through `FRONTEND_BIND`): a bridge network cannot reach the
+host's PostgreSQL/Redis on `127.0.0.1`, and binding loopback keeps the console off the LAN.
+The frontend's nginx serves the SPA and proxies `/api` to `127.0.0.1:18130`.
 
 Authentication is **GitHub OAuth** (`/api/auth/github/start|callback|status|me`): a one-time state
 in Redis, verified-email or allow-list admission, and a stateless JWT in the SPA. There is no

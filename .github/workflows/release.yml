@@ -60,23 +60,39 @@ jobs:
   # on it (label `landui-001`) executes this job locally, so docker, compose and the loopback
   # health check all run where the containers are. It is installed once by hand, see
   # deploy/landui-001/SERVER-NOTES.md.
+  # The host sits on a LAN that GitHub-hosted runners cannot reach and cannot be given a
+  # self-hosted runner (its download of the runner archive never completes). The public SSH on
+  # the same host (port 26451 through sslh) is reachable from anywhere, so the job opens a
+  # reverse tunnel there (relay:19222 -> 127.0.0.1:22), then deploys over that tunnel.
   deploy:
     name: deploy to landui-001
     needs: images
-    runs-on: [self-hosted, linux, x64]
-    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment: production
-    concurrency:
-      group: deploy-landui-001
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
 
-      - name: Write the compose variables
+      - name: Open the reverse tunnel through the relay
+        env:
+          TUNNEL_KEY: ${{ secrets.TUNNEL_SSH_KEY }}
         run: |
           set -euo pipefail
-          install -d -m 700 /opt/weaver-girl-console/deploy
-          cat > /opt/weaver-girl-console/deploy/.env <<EOF
+          install -m 700 -d ~/.ssh-tunnel
+          printf '%s\n' "$TUNNEL_KEY" > ~/.ssh-tunnel/id_ed25519
+          chmod 600 ~/.ssh-tunnel/id_ed25519
+          echo "${{ secrets.CONSOLE_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh -i ~/.ssh-tunnel/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -f -N -p 26451 \
+            -R 19222:127.0.0.1:22 root@43.228.79.80
+          echo "reverse tunnel opened on the relay"
+
+      - name: Write the host's deploy env
+        run: |
+          set -euo pipefail
+          umask 077
+          cat > /tmp/compose.env <<EOF
           GHCR_OWNER=${{ secrets.GHCR_OWNER }}
           CONSOLE_TAG=${{ needs.images.outputs.tag }}
           CONSOLE_DB_URL=jdbc:postgresql://127.0.0.1:5432/weaver_console
@@ -87,45 +103,25 @@ jobs:
           CONSOLE_REDIS_PASSWORD=${{ secrets.CONSOLE_REDIS_PASSWORD }}
           CONSOLE_GITHUB_CLIENT_ID=${{ secrets.CONSOLE_GITHUB_CLIENT_ID }}
           CONSOLE_GITHUB_CLIENT_SECRET=${{ secrets.CONSOLE_GITHUB_CLIENT_SECRET }}
-          CONSOLE_GITHUB_REDIRECT_URI=${{ secrets.CONSOLE_GITHUB_REDIRECT_URI }}
           CONSOLE_GITHUB_ALLOWED_LOGINS=${{ secrets.CONSOLE_GITHUB_ALLOWED_LOGINS }}
           CONSOLE_JWT_SECRET=${{ secrets.CONSOLE_JWT_SECRET }}
           CONSOLE_FRONTEND_BASE_URL=${{ secrets.CONSOLE_FRONTEND_BASE_URL }}
           CONSOLE_FRONT_PORT=${{ secrets.CONSOLE_FRONT_PORT }}
           CONSOLE_AGENT_TOKEN=${{ secrets.CONSOLE_AGENT_TOKEN }}
           EOF
-          chmod 600 /opt/weaver-girl-console/deploy/.env
-          install -m 644 deploy/docker-compose.yml /opt/weaver-girl-console/deploy/docker-compose.yml
-          install -m 755 deploy/deploy.sh /opt/weaver-girl-console/deploy/deploy.sh
 
-      - name: Make the packages readable by the host
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
-        run: |
-          # The pull that follows is anonymous (no docker login inside deploy.sh), so the
-          # package has to be public. Needs a token with `write:packages`; skip when unset.
-          if [ -z "${GH_TOKEN:-}" ]; then echo "no PACKAGES_TOKEN; packages stay private"; exit 0; fi
-          for pkg in weaver-girl-console-backend weaver-girl-console-frontend; do
-            gh api -X PATCH "orgs/${{ secrets.GHCR_OWNER }}/packages/container/$pkg" \
-              -f visibility=public || true
-          done
-
-      - name: Pull, start and health-check
+      - name: Deploy over the tunnel
         run: |
           set -euo pipefail
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          GHCR_USER="${{ github.actor }}" /opt/weaver-girl-console/deploy/deploy.sh "${{ needs.images.outputs.tag }}"
-
-      - name: Keep the newest images only
-        if: always()
-        continue-on-error: true
-        env:
-          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
-          GHCR_USER: ${{ github.actor }}
-        run: |
-          if [ -z "${GHCR_TOKEN:-}" ]; then
-            echo "GHCR_TOKEN is not set; skipping the tag prune"
-            exit 0
-          fi
-          bash deploy/prune-ghcr.sh "${{ secrets.GHCR_OWNER }}" 3
+          SSH=(ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -p 26451)
+          install -m 700 -d ~/.ssh
+          printf '%s\n' '${{ secrets.DEPLOY_SSH_KEY }}' > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          # 1. the env file (the only place with DB/OAuth/JWT values)
+          cat /tmp/compose.env | "${SSH[@]}" root@43.228.79.80 \
+            "sudo install -d -m 700 /opt/weaver-girl-console/deploy && sudo install -m 600 /dev/stdin /opt/weaver-girl-console/deploy/.env"
+          # 2. the deploy script, then pull+up+health check with rollback
+          "${SSH[@]}" root@43.228.79.80 \
+            "sudo install -m 755 /dev/stdin /opt/weaver-girl-console/deploy.sh" < deploy/deploy.sh
+          "${SSH[@]}" root@43.228.79.80 \
+            "sudo GHCR_USER='${{ github.actor }}' bash /opt/weaver-girl-console/deploy.sh '${{ needs.images.outputs.tag }}'"

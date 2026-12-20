@@ -1,5 +1,7 @@
 server:
   port: ${CONSOLE_PORT:18130}
+  # Empty means every interface; host-network containers set this to 127.0.0.1.
+  address: ${CONSOLE_BIND_ADDRESS:}
 
 spring:
   application:

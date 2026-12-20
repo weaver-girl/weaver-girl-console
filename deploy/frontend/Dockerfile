@@ -12,6 +12,7 @@ FROM nginx:1.27-alpine
 COPY deploy/frontend/nginx.conf /etc/nginx/templates/default.conf.template
 # Defaults for a compose network; deploy/landui-001/SERVER-NOTES.md shows the host-network run.
 ENV BACKEND_UPSTREAM=backend:18130 \
-    FRONTEND_PORT=80
+    FRONTEND_PORT=80 \
+    FRONTEND_BIND=0.0.0.0
 COPY --from=build /build/dist /usr/share/nginx/html
 EXPOSE 80

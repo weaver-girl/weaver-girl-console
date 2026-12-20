@@ -24,6 +24,9 @@ if [ -f "$ROOT/current-tag" ]; then
   cp "$ROOT/current-tag" "$ROOT/previous-tag"
 fi
 
+# Containers left by a manual run have the same names; compose cannot adopt them.
+docker rm -f weaver-girl-console-backend weaver-girl-console-frontend > /dev/null 2>&1 || true
+
 CONSOLE_TAG="$TAG" "${COMPOSE[@]}" pull
 CONSOLE_TAG="$TAG" "${COMPOSE[@]}" up -d --remove-orphans
 
